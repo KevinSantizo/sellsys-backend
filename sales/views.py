@@ -107,22 +107,16 @@ class CustomerViewSet(
             .values_list("company_id", flat=True)
         )
 
-        queryset = Customer.objects.filter(
-            company_id__in=company_ids,
-        )
-
+        queryset = Customer.objects.filter(company_id__in=company_ids)
         company_id = self.request.query_params.get("company_id")
 
         if company_id:
-            queryset = queryset.filter(
-                company_id=company_id,
-            )
+            queryset = queryset.filter(company_id=company_id)
 
         return queryset
 
     def perform_create(self, serializer):
         company = serializer.validated_data["company"]
-
         has_access = CompanyMembership.objects.filter(
             user=self.request.user,
             company=company,
@@ -139,22 +133,15 @@ class CustomerViewSet(
 
     def perform_update(self, serializer):
         customer = serializer.instance
-
-        serializer.save(
-            company=customer.company,
-        )
+        serializer.save(company=customer.company)
 
 class SaleViewSet(
     mixins.ListModelMixin,
     mixins.RetrieveModelMixin,
     viewsets.GenericViewSet,
 ):
-    permission_classes = (
-        IsAuthenticated,
-    )
-
+    permission_classes = (IsAuthenticated,)
     pagination_class = SalePagination
-
     filter_backends = (
         filters.SearchFilter,
         filters.OrderingFilter,
@@ -198,12 +185,8 @@ class SaleViewSet(
         queryset = (
             Sale.objects
             .filter(
-                Q(
-                    company_id__in=owner_company_ids,
-                )
-                | Q(
-                    branch_id__in=assigned_branch_ids,
-                )
+                Q(company_id__in=owner_company_ids)
+                | Q(branch_id__in=assigned_branch_ids)
             )
             .select_related(
                 "company",
@@ -218,54 +201,34 @@ class SaleViewSet(
             )
         )
 
-        company_id = self.request.query_params.get(
-            "company_id"
-        )
+        company_id = self.request.query_params.get("company_id")
 
-        branch_id = self.request.query_params.get(
-            "branch_id"
-        )
-
-        sale_status = self.request.query_params.get(
-            "status"
-        )
+        branch_id = self.request.query_params.get("branch_id")
+        sale_status = self.request.query_params.get("status")
 
         if company_id:
-            queryset = queryset.filter(
-                company_id=company_id,
-            )
+            queryset = queryset.filter(company_id=company_id)
 
         if branch_id:
-            queryset = queryset.filter(
-                branch_id=branch_id,
-            )
+            queryset = queryset.filter(branch_id=branch_id)
 
         if sale_status:
-            queryset = queryset.filter(
-                status=sale_status,
-            )
+            queryset = queryset.filter(status=sale_status,)
 
         return queryset.distinct()
 
     def accounts_receivable(self, request):
         payment_total_subquery = (
             Payment.objects
-            .filter(
-                sale_id=OuterRef("pk"),
-            )
+            .filter(sale_id=OuterRef("pk"))
             .values("sale_id")
-            .annotate(
-                total=Sum("amount"),
-            )
+            .annotate(total=Sum("amount"))
             .values("total")[:1]
         )
 
         queryset = (
             self.get_queryset()
-            .filter(
-                status=SaleStatus.COMPLETED,
-                customer__isnull=False,
-            )
+            .filter(status=SaleStatus.COMPLETED, customer__isnull=False,)
             .select_related("customer")
             .prefetch_related(
                 "items",
@@ -296,12 +259,9 @@ class SaleViewSet(
         customer_id = request.query_params.get("customer_id")
 
         if customer_id:
-            queryset = queryset.filter(
-                customer_id=customer_id,
-            )
+            queryset = queryset.filter(customer_id=customer_id)
 
         queryset = self.filter_queryset(queryset)
-
         page = self.paginate_queryset(queryset)
 
         if page is not None:
@@ -311,9 +271,7 @@ class SaleViewSet(
                 context=self.get_serializer_context(),
             )
 
-            return self.get_paginated_response(
-                serializer.data,
-            )
+            return self.get_paginated_response(serializer.data)
 
         serializer = SaleDetailSerializer(
             queryset,
@@ -325,7 +283,6 @@ class SaleViewSet(
 
     def weekly_summary(self, request):
         company_id = request.query_params.get("company_id")
-
         branch_id = request.query_params.get("branch_id")
 
         if not company_id:
@@ -357,23 +314,34 @@ class SaleViewSet(
         )
 
         today = timezone.localdate()
+        week_start = today - timedelta(days=today.weekday())
+        next_week_start = week_start + timedelta(days=7)
+        week_end = next_week_start - timedelta(days=1)
 
-        week_start = (today - timedelta(days=today.weekday()))
-        next_week_start = (week_start + timedelta(days=7))
-        week_end = ( next_week_start - timedelta(days=1))
-        current_timezone = (timezone.get_current_timezone())
-        week_start_datetime = (timezone.make_aware(datetime.combine(week_start, time.min,),current_timezone,))
-        next_week_start_datetime = (timezone.make_aware(datetime.combine(next_week_start,time.min,),current_timezone,))
+        current_timezone = timezone.get_current_timezone()
 
-        queryset = (
-            self.get_queryset()
-            .filter(
-                company_id=company_id,
-                branch_id=branch_id,
-                status=SaleStatus.COMPLETED,
-                completed_at__gte=(week_start_datetime),
-                completed_at__lt=(next_week_start_datetime),
-            )
+        week_start_datetime = timezone.make_aware(
+            datetime.combine(
+                week_start,
+                time.min,
+            ),
+            current_timezone,
+        )
+
+        next_week_start_datetime = timezone.make_aware(
+            datetime.combine(
+                next_week_start,
+                time.min,
+            ),
+            current_timezone,
+        )
+
+        queryset = Sale.objects.filter(
+            company_id=company_id,
+            branch_id=branch_id,
+            status=SaleStatus.COMPLETED,
+            completed_at__gte=week_start_datetime,
+            completed_at__lt=next_week_start_datetime,
         )
 
         sales_by_day = (
@@ -397,14 +365,8 @@ class SaleViewSet(
 
         sales_data_by_date = {
             row["sale_date"]: {
-                "total": (
-                        row["total"]
-                        or Decimal("0.00")
-                ),
-                "sales_count": (
-                        row["sales_count"]
-                        or 0
-                ),
+                "total": row["total"] or Decimal("0.00"),
+                "sales_count": row["sales_count"] or 0,
             }
             for row in sales_by_day
         }
@@ -424,10 +386,7 @@ class SaleViewSet(
         weekly_sales_count = 0
 
         for index in range(7):
-            current_date = (
-                    week_start
-                    + timedelta(days=index)
-            )
+            current_date = week_start + timedelta(days=index)
 
             day_data = sales_data_by_date.get(
                 current_date,
@@ -438,24 +397,16 @@ class SaleViewSet(
             )
 
             daily_total = day_data["total"]
-            daily_sales_count = (
-                day_data["sales_count"]
-            )
+            daily_sales_count = day_data["sales_count"]
 
             weekly_total += daily_total
-            weekly_sales_count += (
-                daily_sales_count
-            )
+            weekly_sales_count += daily_sales_count
 
             days.append(
                 {
-                    "date": (
-                        current_date.isoformat()
-                    ),
+                    "date": current_date.isoformat(),
                     "day": day_names[index],
-                    "sales_count": (
-                        daily_sales_count
-                    ),
+                    "sales_count": daily_sales_count,
                     "total": str(
                         daily_total.quantize(
                             Decimal("0.01")
@@ -466,15 +417,9 @@ class SaleViewSet(
 
         return Response(
             {
-                "week_start": (
-                    week_start.isoformat()
-                ),
-                "week_end": (
-                    week_end.isoformat()
-                ),
-                "sales_count": (
-                    weekly_sales_count
-                ),
+                "week_start": week_start.isoformat(),
+                "week_end": week_end.isoformat(),
+                "sales_count": weekly_sales_count,
                 "total": str(
                     weekly_total.quantize(
                         Decimal("0.01")
@@ -485,13 +430,8 @@ class SaleViewSet(
         )
 
     def yearly_summary(self, request):
-        company_id = request.query_params.get(
-            "company_id"
-        )
-
-        branch_id = request.query_params.get(
-            "branch_id"
-        )
+        company_id = request.query_params.get("company_id")
+        branch_id = request.query_params.get("branch_id")
 
         if not company_id:
             return Response(
@@ -527,7 +467,6 @@ class SaleViewSet(
         )
 
         today = timezone.localdate()
-
         year = today.year
 
         year_start = today.replace(
@@ -539,43 +478,30 @@ class SaleViewSet(
             year=year + 1,
         )
 
-        current_timezone = (
-            timezone.get_current_timezone()
+        current_timezone = timezone.get_current_timezone()
+
+        year_start_datetime = timezone.make_aware(
+            datetime.combine(
+                year_start,
+                time.min,
+            ),
+            current_timezone,
         )
 
-        year_start_datetime = (
-            timezone.make_aware(
-                datetime.combine(
-                    year_start,
-                    time.min,
-                ),
-                current_timezone,
-            )
+        next_year_start_datetime = timezone.make_aware(
+            datetime.combine(
+                next_year_start,
+                time.min,
+            ),
+            current_timezone,
         )
 
-        next_year_start_datetime = (
-            timezone.make_aware(
-                datetime.combine(
-                    next_year_start,
-                    time.min,
-                ),
-                current_timezone,
-            )
-        )
-
-        queryset = (
-            self.get_queryset()
-            .filter(
-                company_id=company_id,
-                branch_id=branch_id,
-                status=SaleStatus.COMPLETED,
-                completed_at__gte=(
-                    year_start_datetime
-                ),
-                completed_at__lt=(
-                    next_year_start_datetime
-                ),
-            )
+        queryset = Sale.objects.filter(
+            company_id=company_id,
+            branch_id=branch_id,
+            status=SaleStatus.COMPLETED,
+            completed_at__gte=year_start_datetime,
+            completed_at__lt=next_year_start_datetime,
         )
 
         sales_by_month = (
@@ -599,14 +525,8 @@ class SaleViewSet(
 
         sales_data_by_month = {
             row["sale_month"].month: {
-                "total": (
-                        row["total"]
-                        or Decimal("0.00")
-                ),
-                "sales_count": (
-                        row["sales_count"]
-                        or 0
-                ),
+                "total": row["total"] or Decimal("0.00"),
+                "sales_count": row["sales_count"] or 0,
             }
             for row in sales_by_month
         }
@@ -627,48 +547,31 @@ class SaleViewSet(
         )
 
         months = []
-
         yearly_total = Decimal("0.00")
         yearly_sales_count = 0
 
         for index in range(12):
             month_number = index + 1
 
-            month_data = (
-                sales_data_by_month.get(
-                    month_number,
-                    {
-                        "total": Decimal("0.00"),
-                        "sales_count": 0,
-                    },
-                )
+            month_data = sales_data_by_month.get(
+                month_number,
+                {
+                    "total": Decimal("0.00"),
+                    "sales_count": 0,
+                },
             )
 
-            monthly_total = (
-                month_data["total"]
-            )
-
-            monthly_sales_count = (
-                month_data["sales_count"]
-            )
+            monthly_total = month_data["total"]
+            monthly_sales_count = month_data["sales_count"]
 
             yearly_total += monthly_total
-
-            yearly_sales_count += (
-                monthly_sales_count
-            )
+            yearly_sales_count += monthly_sales_count
 
             months.append(
                 {
-                    "month_number": (
-                        month_number
-                    ),
-                    "month": (
-                        month_names[index]
-                    ),
-                    "sales_count": (
-                        monthly_sales_count
-                    ),
+                    "month_number": month_number,
+                    "month": month_names[index],
+                    "sales_count": monthly_sales_count,
                     "total": str(
                         monthly_total.quantize(
                             Decimal("0.01")
