@@ -18,6 +18,8 @@ from inventory.models import (
     ProductStock,
 )
 
+from django.db.models import F
+
 class CategorySummarySerializer(serializers.ModelSerializer):
     class Meta:
         model = Category
@@ -847,43 +849,121 @@ class ProductDetailSerializer(
         return attrs
 
     @transaction.atomic
-    def update(self, instance, validated_data):
-        stock_was_sent = "initial_stock" in validated_data
+def update(self, instance, validated_data):
+    stock_was_sent = "initial_stock" in validated_data
+    branch_id = validated_data.pop("branch_id", None)
+    stock_value = validated_data.pop("initial_stock", None)
 
-        branch_id = validated_data.pop("branch_id", None)
-        stock_value = validated_data.pop("initial_stock", None)
+    validated_data.pop("initial_lot_number", None)
+    validated_data.pop("initial_expiration_date", None)
 
-        validated_data.pop("initial_lot_number", None)
-        validated_data.pop("initial_expiration_date", None)
+    product = super().update(
+        instance,
+        validated_data,
+    )
 
-        product = super().update(
-            instance,
-            validated_data,
-        )
+    if (
+        not stock_was_sent
+        or product.product_type != Product.ProductType.PRODUCT
+        or not product.track_inventory
+    ):
+        return product
 
-        if (
-                not stock_was_sent
-                or product.product_type != Product.ProductType.PRODUCT
-                or not product.track_inventory
-        ):
-            return product
+    target_stock = stock_value or Decimal("0.000")
 
-        branch = Branch.objects.get(
-            id=branch_id,
-            company=product.company,
-            is_active=True,
-        )
+    branch = Branch.objects.get(
+        id=branch_id,
+        company=product.company,
+        is_active=True,
+    )
 
-        ProductStock.objects.update_or_create(
+    ProductStock.objects.update_or_create(
+        company=product.company,
+        branch=branch,
+        product=product,
+        defaults={
+            "quantity": target_stock,
+        },
+    )
+
+    lots = list(
+        InventoryLot.objects
+        .select_for_update()
+        .filter(
             company=product.company,
             branch=branch,
             product=product,
-            defaults={
-                "quantity": stock_value,
-            },
+        )
+        .order_by(
+            F("expiration_date").asc(nulls_last=True),
+            "received_at",
+            "lot_number",
+            "id",
+        )
+    )
+
+    current_lot_stock = sum(
+        (
+            lot.quantity_available or Decimal("0.000")
+            for lot in lots
+        ),
+        Decimal("0.000"),
+    )
+
+    if target_stock < current_lot_stock:
+        quantity_to_remove = (
+            current_lot_stock - target_stock
         )
 
-        return product
+        for lot in reversed(lots):
+            if quantity_to_remove <= Decimal("0.000"):
+                break
+
+            available = (
+                lot.quantity_available
+                or Decimal("0.000")
+            )
+
+            quantity_removed = min(
+                available,
+                quantity_to_remove,
+            )
+
+            lot.quantity_available = (
+                available - quantity_removed
+            )
+
+            lot.save(
+                update_fields=[
+                    "quantity_available",
+                    "updated_at",
+                ]
+            )
+
+            quantity_to_remove -= quantity_removed
+
+    elif target_stock > current_lot_stock:
+        quantity_to_add = (
+            target_stock - current_lot_stock
+        )
+
+        InventoryLot.objects.create(
+            company=product.company,
+            branch=branch,
+            product=product,
+            purchase_item=None,
+            lot_number=(
+                "AJUSTE-"
+                f"{timezone.now().strftime('%Y%m%d%H%M%S%f')}-"
+                f"{product.sku.strip().upper()}"
+            ),
+            quantity_initial=quantity_to_add,
+            quantity_available=quantity_to_add,
+            received_at=timezone.localdate(),
+            expiration_date=None,
+        )
+
+    return product
 
 
     @transaction.atomic
