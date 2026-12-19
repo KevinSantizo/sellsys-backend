@@ -851,11 +851,26 @@ class ProductDetailSerializer(
     @transaction.atomic
     def update(self, instance, validated_data):
         stock_was_sent = "initial_stock" in validated_data
-        branch_id = validated_data.pop("branch_id", None)
-        stock_value = validated_data.pop("initial_stock", None)
     
-        validated_data.pop("initial_lot_number", None)
-        validated_data.pop("initial_expiration_date", None)
+        branch_id = validated_data.pop(
+            "branch_id",
+            None,
+        )
+    
+        stock_value = validated_data.pop(
+            "initial_stock",
+            None,
+        )
+    
+        validated_data.pop(
+            "initial_lot_number",
+            None,
+        )
+    
+        validated_data.pop(
+            "initial_expiration_date",
+            None,
+        )
     
         product = super().update(
             instance,
@@ -869,7 +884,10 @@ class ProductDetailSerializer(
         ):
             return product
     
-        target_stock = stock_value or Decimal("0.000")
+        target_stock = (
+            stock_value
+            or Decimal("0.000")
+        )
     
         branch = Branch.objects.get(
             id=branch_id,
@@ -895,7 +913,9 @@ class ProductDetailSerializer(
                 product=product,
             )
             .order_by(
-                F("expiration_date").asc(nulls_last=True),
+                F("expiration_date").asc(
+                    nulls_last=True,
+                ),
                 "received_at",
                 "lot_number",
                 "id",
@@ -904,7 +924,8 @@ class ProductDetailSerializer(
     
         current_lot_stock = sum(
             (
-                lot.quantity_available or Decimal("0.000")
+                lot.quantity_available
+                or Decimal("0.000")
                 for lot in lots
             ),
             Decimal("0.000"),
@@ -929,6 +950,9 @@ class ProductDetailSerializer(
                     quantity_to_remove,
                 )
     
+                if quantity_removed <= Decimal("0.000"):
+                    continue
+    
                 lot.quantity_available = (
                     available - quantity_removed
                 )
@@ -947,24 +971,65 @@ class ProductDetailSerializer(
                 target_stock - current_lot_stock
             )
     
-            InventoryLot.objects.create(
-                company=product.company,
-                branch=branch,
-                product=product,
-                purchase_item=None,
-                lot_number=(
-                    "AJUSTE-"
-                    f"{timezone.now().strftime('%Y%m%d%H%M%S%f')}-"
-                    f"{product.sku.strip().upper()}"
+            initial_lot = next(
+                (
+                    lot
+                    for lot in lots
+                    if lot.purchase_item_id is None
                 ),
-                quantity_initial=quantity_to_add,
-                quantity_available=quantity_to_add,
-                received_at=timezone.localdate(),
-                expiration_date=None,
+                None,
             )
     
+            if initial_lot:
+                current_available = (
+                    initial_lot.quantity_available
+                    or Decimal("0.000")
+                )
+    
+                new_available = (
+                    current_available
+                    + quantity_to_add
+                )
+    
+                initial_lot.quantity_available = (
+                    new_available
+                )
+    
+                initial_quantity = (
+                    initial_lot.quantity_initial
+                    or Decimal("0.000")
+                )
+    
+                initial_lot.quantity_initial = max(
+                    initial_quantity,
+                    new_available,
+                )
+    
+                initial_lot.save(
+                    update_fields=[
+                        "quantity_available",
+                        "quantity_initial",
+                        "updated_at",
+                    ]
+                )
+    
+            else:
+                InventoryLot.objects.create(
+                    company=product.company,
+                    branch=branch,
+                    product=product,
+                    purchase_item=None,
+                    lot_number=(
+                        f"INI-{timezone.localdate().year}-"
+                        f"{product.sku.strip().upper()}"
+                    ),
+                    quantity_initial=quantity_to_add,
+                    quantity_available=quantity_to_add,
+                    received_at=timezone.localdate(),
+                    expiration_date=None,
+                )
+    
         return product
-
 
     @transaction.atomic
     def create(self, validated_data):
